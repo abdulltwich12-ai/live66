@@ -1,0 +1,75 @@
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-liveminimal}
+      POSTGRES_USER: ${POSTGRES_USER:-liveminimal}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-liveminimal_change_me}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-liveminimal} -d ${POSTGRES_DB:-liveminimal}"]
+      start_period: 20s
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  realtime:
+    image: liveminimal-realtime:vps
+    restart: unless-stopped
+    build:
+      context: ../server
+      dockerfile: Dockerfile
+    expose:
+      - "8080"
+    environment:
+      PORT: 8080
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-liveminimal}
+      DB_USER: ${POSTGRES_USER:-liveminimal}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-liveminimal_change_me}
+      STREAM_HOST: ${PUBLIC_DOMAIN:-localhost}
+      STREAM_RTMP_PORT: ${STREAM_RTMP_PORT:-1935}
+      STREAM_HLS_PORT: 443
+      STREAM_APP: ${STREAM_APP:-live}
+      STREAM_PUBLIC_RTMP_BASE_URL: ${STREAM_PUBLIC_RTMP_BASE_URL:-rtmp://localhost/live}
+      STREAM_PUBLIC_PLAYBACK_BASE_URL: ${STREAM_PUBLIC_PLAYBACK_BASE_URL:-https://localhost/live}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  srs:
+    image: liveminimal-srs:vps
+    restart: unless-stopped
+    build:
+      context: ../infra/streaming
+      dockerfile: Dockerfile
+    command: ["./objs/srs", "-c", "conf/srs.conf"]
+    ports:
+      - "${STREAM_RTMP_PORT:-1935}:1935"
+    expose:
+      - "8088"
+
+  caddy:
+    image: liveminimal-caddy:vps
+    restart: unless-stopped
+    build:
+      context: ../infra
+      dockerfile: Caddy.Dockerfile
+    depends_on:
+      - realtime
+      - srs
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:-localhost}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@localhost}
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:
